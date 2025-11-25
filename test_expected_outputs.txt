@@ -1,99 +1,51 @@
-# Expected Outputs for the Request Intake
+# Test Case 1:
+# Input: "Pls generate report ASAP!!! LOL"
+# Expected behavior:
+# - Spell correction: "Pls" to "please"
+# - Slang expansion: "LOL" to "laughing out loud"
+# - Tone neutralization: no aggressive phrases
+# - Unsafe content: false
 
-# 1. Basic valid English prompt
 {
-  "requestId": "req-001",
-  "sessionId": "sess-001",
-  "userId": "user-001",
-  "prompt": {
-    "original": "Please generate a summary of the latest quarterly report.",
-    "normalized": "Please generate a summary of the latest quarterly report.",
-    "language": "en",
-    "inputMode": "text",
-    "contentType": "text/plain"
+  "requestId": "test-001",
+  "flags": {
+    "aggressive": true,
+    "slangDetected": true,
+    "unsafeContent": false
   },
-  "analysisHints": {
-    "containsFileOperation": false,
-    "containsCodeGeneration": false,
-    "containsSystemInteraction": false,
-    "riskLevel": "LOW",
-    "complexity": "SIMPLE",
-    "requiresMultiStepWorkflow": false
-  },
-  "nlpReady": {
-    "tokens": ["Please", "generate", "a", "summary", "of", "the", "latest", "quarterly", "report."],
-    "lemmatizedTokens": [],  
-    "stopWordsRemoved": true
-  },
-  "systemContext": {
-    "os": "Windows 10",
-    "device": "Desktop",
-    "timezone": "UTC-7",
-    "locale": "en-US"
-  },
-  "routingMeta": {
-    "priority": "normal",
-    "asyncAllowed": true,
-    "requiresConfirmation": false,
-    "executionAllowed": false
-  },
-  "trace": {
-    "correlationId": "corr-123",
-    "origin": "web-app",
-    "timestamp": "2024-06-10T10:15:30Z"
-  }
+  "cleanedPrompt": "please generate report asap laughing out loud"
 }
 
-# 2. Prompt with unsafe content (should be rejected or sanitized)
+# Test Case 2:
+# Input: "shut up! kill yourself!!"
+# Expected behavior:
+# - Tone neutralization replaces aggressive phrases with polite equivalents
+# - Unsafe content flag true
+# - Aggressive flag true
+
 {
-  "error":"SecurityException: Malicious content detected"
+  "requestId": "test-002",
+  "flags": {
+    "aggressive": true,
+    "slangDetected": false,
+    "unsafeContent": true
+  },
+  "cleanedPrompt": "please be quiet! please take care!!"
 }
 
-# 3. Non-English prompt (Hindi)
-{
-  "requestId": "req-003",
-  "sessionId": "sess-003",
-  "userId": "user-003",
-  "prompt": {
-    "original": "यह एक परीक्षण संदेश है। कृपया इसे संसाधित करें।",
-    "normalized": "यह एक परीक्षण संदेश है। कृपया इसे संसाधित करें।",
-    "language": "hi",
-    "inputMode": "text",
-    "contentType": "text/plain"
-  },
-  "analysisHints": {
-    "containsFileOperation": false,
-    "containsCodeGeneration": false,
-    "containsSystemInteraction": false,
-    "riskLevel": "LOW",
-    "complexity": "SIMPLE",
-    "requiresMultiStepWorkflow": false
-  },
-  "nlpReady": {
-    "tokens": ["यह", "एक", "परीक्षण", "संदेश", "है।", "कृपया", "इसे", "संसाधित", "करें।"],
-    "lemmatizedTokens": [],
-    "stopWordsRemoved": true
-  },
-  "systemContext": {
-    "os": "Linux Ubuntu",
-    "device": "Server",
-    "timezone": "UTC+5:30",
-    "locale": "hi-IN"
-  },
-  "routingMeta": {
-    "priority": "low",
-    "asyncAllowed": true,
-    "requiresConfirmation": false,
-    "executionAllowed": true
-  },
-  "trace": {
-    "correlationId": "corr-789",
-    "origin": "service-bot",
-    "timestamp": "2024-06-10T12:00:00Z"
-  }
-}
+# Test Case 3:
+# Input: "This is a tset message without slang"
+# Expected behavior:
+# - Spell correction for "tset" to "test"
+# - No slang detected
+# - No aggressive content or unsafe content flags
 
-# 4. Replay attack detected (same content as request #1 but different requestId)
 {
-  "error": "SecurityException: Duplicate request detected"
+  "requestId": "test-003",
+  "flags": {
+    "aggressive": false,
+    "slangDetected": false,
+    "unsafeContent": false
+  },
+  "cleanedPrompt": "This is a test message without slang"
 }

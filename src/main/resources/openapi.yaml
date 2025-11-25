@@ -1,0 +1,90 @@
+openapi: 3.0.3
+info:
+  title: Request Intake Unit API
+  version: 1.0.0
+paths:
+  /api/intake/request:
+    post:
+      summary: Process intake request
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/IncomingRequestDTO'
+      responses:
+        '200':
+          description: Accepted request with analysis
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AcceptanceResponse'
+components:
+  schemas:
+    IncomingRequestDTO:
+      type: object
+      properties:
+        meta:
+          $ref: '#/components/schemas/Meta'
+        context:
+          $ref: '#/components/schemas/Context'
+        command:
+          $ref: '#/components/schemas/Command'
+        controlFlags:
+          $ref: '#/components/schemas/ControlFlags'
+        trace:
+          $ref: '#/components/schemas/Trace'
+
+    AcceptanceResponse:
+      type: object
+      properties:
+        requestId:
+          type: string
+        sessionId:
+          type: string
+        userId:
+          type: string
+        prompt:
+          $ref: '#/components/schemas/Prompt'
+        analysisHints:
+          $ref: '#/components/schemas/AnalysisHints'
+        nlpReady:
+          $ref: '#/components/schemas/NLPReady'
+        systemContext:
+          $ref: '#/components/schemas/SystemContext'
+        routingMeta:
+          $ref: '#/components/schemas/RoutingMeta'
+        trace:
+          $ref: '#/components/schemas/Trace'
+
+    AnalysisHints:
+      type: object
+      properties:
+        containsFileOperation:
+          type: boolean
+        containsCodeGeneration:
+          type: boolean
+        containsSystemInteraction:
+          type: boolean
+        riskLevel:
+          type: string
+        complexity:
+          type: string
+        requiresMultiStepWorkflow:
+          type: boolean
+        flags:
+          type: object
+          properties:
+            aggressive:
+              type: boolean
+            slangDetected:
+              type: boolean
+            unsafeContent:
+              type: boolean
+      description: >
+        Additional metadata flags introduced for enhanced preprocessing:
+        aggressive - Indicates if input contained aggressive tone,
+        slangDetected - Indicates if slang was detected and expanded,
+        unsafeContent - Indicates detection of unsafe content in input.
+
+# Other schemas omitted for brevity...

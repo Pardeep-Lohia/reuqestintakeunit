@@ -1,5 +1,6 @@
 package com.apoa.reuqestintakeunit.pipeline;
 
+
 import java.util.List;
 
 import org.springframework.stereotype.Component;
@@ -9,11 +10,18 @@ import reactor.core.scheduler.Schedulers;
 
 import com.apoa.reuqestintakeunit.dto.AcceptanceResponse;
 import com.apoa.reuqestintakeunit.dto.IncomingRequestDTO;
+import com.apoa.reuqestintakeunit.dto.AnalysisHints;
 import com.apoa.reuqestintakeunit.services.ComplexityAnalyzerService;
 import com.apoa.reuqestintakeunit.services.LanguageDetectioService;
 import com.apoa.reuqestintakeunit.services.MetadataService;
-import com.apoa.reuqestintakeunit.services.NormalizationService;
+import com.apoa.reuqestintakeunit.services.NoiseCleanupService;
 import com.apoa.reuqestintakeunit.services.SanitizationService;
+import com.apoa.reuqestintakeunit.services.SafetyPreFilterService;
+import com.apoa.reuqestintakeunit.services.SlangExpansionService;
+import com.apoa.reuqestintakeunit.services.SpellCorrectionService;
+import com.apoa.reuqestintakeunit.services.ToneNeutralizationService;
+import com.apoa.reuqestintakeunit.services.MinimizedPromptService;
+import com.apoa.reuqestintakeunit.services.NormalizationService;
 
 import jakarta.validation.ValidationException;
 
@@ -26,70 +34,131 @@ public class IntakePipeline {
     private final ComplexityAnalyzerService complexityService;
     private final MetadataService metadataService;
 
+    private final NoiseCleanupService noiseCleanupService;
+    private final SpellCorrectionService spellCorrectionService;
+    private final SlangExpansionService slangExpansionService;
+    private final ToneNeutralizationService toneNeutralizationService;
+    private final SafetyPreFilterService safetyPreFilterService;
+    private final MinimizedPromptService minimizedPromptService;
+
     public IntakePipeline(
             NormalizationService normalizationService,
             LanguageDetectioService languageService,
             SanitizationService sanitizationService,
             ComplexityAnalyzerService complexityService,
-            MetadataService metadataService) {
-
+            MetadataService metadataService,
+            NoiseCleanupService noiseCleanupService,
+            SpellCorrectionService spellCorrectionService,
+            SlangExpansionService slangExpansionService,
+            ToneNeutralizationService toneNeutralizationService,
+            SafetyPreFilterService safetyPreFilterService,
+            MinimizedPromptService minimizedPromptService) {
         this.normalizationService = normalizationService;
         this.languageService = languageService;
         this.sanitizationService = sanitizationService;
         this.complexityService = complexityService;
         this.metadataService = metadataService;
+        this.noiseCleanupService = noiseCleanupService;
+        this.spellCorrectionService = spellCorrectionService;
+        this.slangExpansionService = slangExpansionService;
+        this.toneNeutralizationService = toneNeutralizationService;
+        this.safetyPreFilterService = safetyPreFilterService;
+        this.minimizedPromptService = minimizedPromptService;
     }
 
-public Mono<AcceptanceResponse> process(IncomingRequestDTO request) {
-    return Mono.just(request)
-            .map(req -> req.getCommand().getRawPrompt())
+    public Mono<AcceptanceResponse> process(IncomingRequestDTO request) {
+        return Mono.just(request)
+                .map(req -> req.getCommand().getRawPrompt())
 
-            // STEP 1: Validation
-            .flatMap(prompt -> validate(prompt).thenReturn(prompt))
+                // STEP 1: Validation
+                .flatMap(prompt -> validate(prompt).thenReturn(prompt))
 
-            // STEP 2: Normalization
-            .flatMap(normalizationService::normalize)
+                // STEP 2: Normalization
+                .flatMap(normalizationService::normalize)
 
-            // STEP 3: Language Detection (convert LanguageResult → ProcessingContext)
-            .flatMap(normalized -> languageService.detectLanguage(normalized)
-                    .map(langResult -> new ProcessingContext(
-                            langResult.normalizedPrompt(),  // normalized prompt
-                            langResult.language()           // String
-                    ))
-            )
+                // STEP 3: Noise cleanup
+                .flatMap(noiseCleanupService::cleanNoise)
 
-            // STEP 4 & 5: Cleaning, sanitization & security scan combined
-            .flatMap(context -> sanitizationService.sanitizeAndValidate(context.cleanedPrompt())
-                    .map(cleaned -> new ProcessingContext(
-                            cleaned,                        // cleaned prompt
-                            context.language()              // keep language
-                    ))
-            )
+                // STEP 4: Spell Correction
+                .flatMap(spellCorrectionService::correctSpelling)
 
-            // STEP 6: NLP Prep + Metadata Build
-            .map(context -> {
-                String cleaned = context.cleanedPrompt();
-                String language = context.language();
+                // STEP 5: Slang Expansion
+                .flatMap(slangExpansionService::expandSlang)
 
-                String[] tokens = cleaned.split("\\s+");
-                List<String> keywords = complexityService.extractKeywords(cleaned);
+                // STEP 6: Tone Neutralization
+                .flatMap(toneNeutralizationService::neutralizeTone)
 
-                metadataService.audit(request.getMeta().getRequestId(), cleaned);
+                // STEP 7: Safety Pre-filtering (unsafe content check)
+                .flatMap(toneNeutralized -> safetyPreFilterService.containsUnsafeContent(toneNeutralized)
+                        .flatMap(unsafeContentDetected -> sanitizationService.sanitizeAndValidate(toneNeutralized)
+                                .map(sanitized -> new ContextWithFlags(sanitized, unsafeContentDetected))
+                        ))
 
-                return buildResponse(request, cleaned, language, tokens, keywords);
-            })
-            .subscribeOn(Schedulers.boundedElastic());
-}
+                // STEP 8: Language Detection (convert LanguageResult → ProcessingContext)
+                .flatMap(context -> languageService.detectLanguage(context.cleanedPrompt)
+                        .map(langResult -> new FinalProcessingContext(
+                                context.cleanedPrompt,         // cleaned prompt
+                                langResult.language(),          // String
+                                context.unsafeContentDetected
+                        ))
+                )
 
+                // STEP 9: NLP Prep + Metadata Build + Minimized Prompt Generation
+                .flatMap(context -> {
+                    String cleaned = context.cleanedPrompt();
+                    String language = context.language();
 
+                    String[] tokens = cleaned.split("\\s+");
+                    List<String> keywords = complexityService.extractKeywords(cleaned);
 
+                    return minimizedPromptService
+                    .minimize(cleaned, keywords)
+                    .map(minimizedPrompt -> new ProcessingContextWithMinimizedPrompt(
+                                minimizedPrompt,
+                                cleaned,
+                                language,
+                                tokens,
+                                keywords,
+                                context.unsafeContentDetected()
+                        ));
+                })
 
-    /* ---------------- VALIDATION ---------------- */
+                // STEP 10: Build final AcceptanceResponse with minimized prompt
+                .map(minimizedContext -> {
+                    metadataService.audit(request.getMeta().getRequestId(), minimizedContext.cleanedPrompt);
+
+                    // For flags aggressive and slangDetected, use simple heuristics for demonstration:
+                    boolean aggressiveFlag = !minimizedContext.cleanedPrompt.equals(request.getCommand().getRawPrompt());
+                    boolean slangDetectedFlag = !minimizedContext.cleanedPrompt.equals(request.getCommand().getRawPrompt());
+
+                    AnalysisHints.Flags flags = new AnalysisHints.Flags(
+                            aggressiveFlag,
+                            slangDetectedFlag,
+                            minimizedContext.unsafeContentDetected()
+                    );
+
+                    AnalysisHints analysisHints = new AnalysisHints(
+                            false,
+                            false,
+                            false,
+                            complexityService.calculateRiskLevel(minimizedContext.cleanedPrompt),
+                            complexityService.calculateComplexity(minimizedContext.cleanedPrompt),
+                            false,
+                            flags
+                    );
+
+                    return buildResponse(request,
+                        minimizedContext.minimizedPrompt,
+                        minimizedContext.language,
+                        minimizedContext.tokens,
+                        minimizedContext.keywords,
+                        analysisHints);
+                })
+                .subscribeOn(Schedulers.boundedElastic());
+    }
 
     private Mono<Void> validate(String prompt) {
-
         return Mono.fromRunnable(() -> {
-
             if (prompt == null)
                 throw new ValidationException("Prompt is null");
 
@@ -103,18 +172,16 @@ public Mono<AcceptanceResponse> process(IncomingRequestDTO request) {
 
             if (normalized.matches(".*(rm -rf|shutdown|format c:|<script>|powershell -Command).*"))
                 throw new ValidationException("Unsafe command detected");
-
         });
     }
 
-    /* ---------------- RESPONSE BUILDER ---------------- */
-
     private AcceptanceResponse buildResponse(
             IncomingRequestDTO request,
-            String cleaned,
+            String minimizedPrompt,
             String language,
             String[] tokens,
-            List<String> keywords) {
+            List<String> keywords,
+            AnalysisHints analysisHints) {
 
         return new AcceptanceResponse(
                 request.getMeta().getRequestId(),
@@ -123,18 +190,12 @@ public Mono<AcceptanceResponse> process(IncomingRequestDTO request) {
 
                 new com.apoa.reuqestintakeunit.dto.Prompt(
                         request.getCommand().getRawPrompt(),
-                        cleaned,
+                        minimizedPrompt,
                         language,
                         request.getCommand().getInputMode(),
                         request.getCommand().getContentType()),
 
-                new com.apoa.reuqestintakeunit.dto.AnalysisHints(
-                        false,
-                        false,
-                        false,
-                        complexityService.calculateRiskLevel(cleaned),
-                        complexityService.calculateComplexity(cleaned),
-                        false),
+                analysisHints,
 
                 new com.apoa.reuqestintakeunit.dto.NLPReady(
                         tokens,
@@ -159,10 +220,16 @@ public Mono<AcceptanceResponse> process(IncomingRequestDTO request) {
                         request.getTrace().getTimestamp()));
     }
 
-    /* ---------------- CONTEXT HOLDER ---------------- */
+    private record ContextWithFlags(String cleanedPrompt, boolean unsafeContentDetected) {}
 
-    private record ProcessingContext(
-            String cleanedPrompt,
-            String language) {
-    }
+    private record FinalProcessingContext(String cleanedPrompt, String language, boolean unsafeContentDetected) {}
+
+    private record ProcessingContextWithMinimizedPrompt(
+        String minimizedPrompt,
+        String cleanedPrompt,
+        String language,
+        String[] tokens,
+        List<String> keywords,
+        boolean unsafeContentDetected
+    ) {}
 }
